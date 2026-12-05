@@ -291,6 +291,11 @@
   .checklist-row { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font-size: 14px; }
   .checklist-row input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--accent); }
   .checklist-row label { cursor: pointer; margin: 0; font-size: 14px; color: var(--text); }
+  .fav-star { background: none; border: none; padding: 2px; margin-left: auto; flex-shrink: 0; cursor: pointer; color: var(--text-muted); display: flex; }
+  .fav-star svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; fill: none; }
+  .fav-star.active { color: var(--accent); }
+  .fav-star.active svg { fill: currentColor; }
+  .checklist-label-row { display: flex; align-items: center; justify-content: space-between; }
   .cancel-btn:hover { color: var(--negative); }
   .retry-btn { color: var(--text); }
   .retry-btn:hover { color: var(--accent-text); }
@@ -417,7 +422,13 @@
         <button type="button" class="cancel-btn" onclick="exitFormMode()">Cancel editing</button>
       </div>
       <div class="field not-edit">
-        <label>1 · Where to post (pick one or more)</label>
+        <div class="checklist-label-row">
+          <label>1 · Where to post (pick one or more)</label>
+          <button type="button" class="cancel-btn" onclick="applyFavorites()" style="display:inline-flex;align-items:center;gap:6px;">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 21 12 17.77 5.82 21 7 14.14l-5-4.87 6.91-1.01L12 2z"/></svg>
+            Favorites
+          </button>
+        </div>
         <div id="accountChecklist" style="max-height:180px;overflow-y:auto;border-radius:8px;padding:8px;background:var(--surface-2);"></div>
       </div>
       <div class="field not-thumb">
@@ -923,6 +934,31 @@ async function connect(platform) {
   if (tab) tab.location = target; else window.location = target;
 }
 
+const FAVORITES_KEY = 'ps_favorite_accounts';
+
+function getFavorites() {
+  try { return JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]'); } catch { return []; }
+}
+
+function isFavorite(id) { return getFavorites().includes(id); }
+
+function toggleFavorite(id, btn) {
+  let favs = getFavorites();
+  favs = favs.includes(id) ? favs.filter(x => x !== id) : [...favs, id];
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(favs)); } catch {}
+  btn.classList.toggle('active', favs.includes(id));
+  btn.title = favs.includes(id) ? 'Alisin sa Favorites' : 'Idagdag sa Favorites';
+}
+
+function applyFavorites() {
+  const favs = getFavorites();
+  if (!favs.length) { showToast('Wala ka pang favorites — i-star muna ang mga account sa listahan.', 'error'); return; }
+  document.querySelectorAll('#accountChecklist input[type="checkbox"]').forEach(cb => {
+    cb.checked = favs.includes(Number(cb.value));
+  });
+  showToast(`${favs.length} account na pinili mula sa Favorites.`, 'success');
+}
+
 async function loadAccounts() {
   try {
     const data = await api('/accounts');
@@ -937,6 +973,9 @@ async function loadAccounts() {
           <div class="checklist-row">
             <input type="checkbox" id="acc-${a.id}" value="${a.id}">
             <label for="acc-${a.id}">${a.platform.toUpperCase()} — ${escapeHtml(a.account_name)}</label>
+            <button type="button" class="fav-star ${isFavorite(a.id) ? 'active' : ''}" onclick="toggleFavorite(${a.id}, this)" title="${isFavorite(a.id) ? 'Alisin sa Favorites' : 'Idagdag sa Favorites'}">
+              <svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 21 12 17.77 5.82 21 7 14.14l-5-4.87 6.91-1.01L12 2z"/></svg>
+            </button>
           </div>
         `).join('')
       : '<div class="media-empty">— connect an account first —</div>';
@@ -1181,7 +1220,7 @@ document.getElementById('postNow').addEventListener('change', (e) => {
   row.style.display = e.target.checked ? 'none' : 'flex';
 });
 
-const TAMMY_PADAL_ACCOUNT_ID = 77; // accounts.id of the Tammy Padal FB page
+const TAMMY_PADAL_ACCOUNT_IDS = [77, 116, 117]; // accounts.id of Tammy Padal's FB (native + Zernio) and TikTok (Zernio) accounts
 
 async function schedulePost() {
   const checked = Array.from(document.querySelectorAll('#accountChecklist input[type="checkbox"]:checked'));
@@ -1215,10 +1254,10 @@ async function schedulePost() {
         && !confirm('That time has already passed, so this will post right away. Continue?')) return;
   }
 
-  // Tammy Padal's page goes out 1 hour after the EasyPC pages when both are
+  // Tammy Padal's accounts go out 1 hour after the EasyPC pages when both are
   // in the same batch; Reschedule on the post still overrides it by hand.
-  const withEasyPc = selectedAccounts.some(a => a.id !== TAMMY_PADAL_ACCOUNT_ID && /easy\s?pc/i.test(a.account_name));
-  const timeFor = id => (withEasyPc && id === TAMMY_PADAL_ACCOUNT_ID ? scheduledTime + 3600 : scheduledTime);
+  const withEasyPc = selectedAccounts.some(a => !TAMMY_PADAL_ACCOUNT_IDS.includes(a.id) && /easy\s?pc/i.test(a.account_name));
+  const timeFor = id => (withEasyPc && TAMMY_PADAL_ACCOUNT_IDS.includes(id) ? scheduledTime + 3600 : scheduledTime);
 
   let successCount = 0;
   const errors = [];
@@ -1251,7 +1290,7 @@ async function schedulePost() {
   submitBtn.disabled = false;
 
   if (successCount) showToast(`Added to queue (${successCount} account${successCount > 1 ? 's' : ''}).`, 'success');
-  if (successCount && withEasyPc && accountIds.includes(TAMMY_PADAL_ACCOUNT_ID)) showToast('Tammy Padal is set 1 hour after the EasyPC pages.', 'success');
+  if (successCount && withEasyPc && accountIds.some(id => TAMMY_PADAL_ACCOUNT_IDS.includes(id))) showToast('Tammy Padal is set 1 hour after the EasyPC pages.', 'success');
   if (errors.length) showToast(`${errors.length} failed: ${errors[0]}`, 'error');
 
   if (postNow && successCount) {
