@@ -213,6 +213,8 @@
   .cal-mark-posted { color: var(--accent-text); }
   .cal-mark-failed { color: var(--negative); }
   .cal-count { display: none; }
+  .cleanup-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 4px; }
+  .cleanup-row label { font-size: 13px; }
   .cal-mark-warn { color: var(--warning); }
 
   /* Form modes: Edit hides the accounts and schedule; Thumbnail (a posted
@@ -495,6 +497,13 @@
         <div id="mediaLibraryBody">
           <div class="collapsible-inner">
             <div id="storageMeter"></div>
+            <div class="cleanup-row">
+              <div class="checklist-row" style="padding:0;">
+                <input type="checkbox" id="autoDeleteToggle" onchange="setAutoDelete(this.checked)">
+                <label for="autoDeleteToggle">Auto-delete media once its posts are all posted</label>
+              </div>
+              <button type="button" class="cancel-btn" style="margin-left:0;" onclick="deletePostedMediaNow()">Delete posted media now</button>
+            </div>
             <div id="mediaLibrary"></div>
           </div>
         </div>
@@ -1509,7 +1518,37 @@ async function clearAllFailed() {
   } catch (e) { showToast(e.message, 'error'); }
 }
 
-function loadAll() { loadAccounts(); loadPosts(); loadMedia(); }
+function loadAll() { loadAccounts(); loadPosts(); loadMedia(); loadAutoDelete(); }
+
+// ---- Posted-media cleanup (frees R2 storage) ---------------------------------
+// Only files whose posts have ALL gone out are removed; anything a queued or
+// failed post still needs, and files not in any post yet, stay.
+async function loadAutoDelete() {
+  try {
+    document.getElementById('autoDeleteToggle').checked = (await api('/settings/auto-delete-media')).enabled;
+  } catch (e) { /* ignore until configured */ }
+}
+
+async function setAutoDelete(enabled) {
+  try {
+    await api('/settings/auto-delete-media', { method: 'POST', body: JSON.stringify({ enabled }) });
+    showToast(enabled ? 'Auto-delete is on. Posted media is cleared every hour.' : 'Auto-delete is off.', 'success');
+  } catch (e) {
+    document.getElementById('autoDeleteToggle').checked = !enabled;
+    showToast(e.message, 'error');
+  }
+}
+
+async function deletePostedMediaNow() {
+  try {
+    const preview = await api('/media/cleanup?dry_run=1', { method: 'POST' });
+    if (!preview.files) { showToast('No posted media to delete. Files for scheduled posts are kept.', 'success'); return; }
+    if (!confirm(`Delete ${preview.files} file(s) (${formatBytes(preview.bytes)}) whose posts are all posted?\nFiles for scheduled or failed posts are kept. This cannot be undone.`)) return;
+    const result = await api('/media/cleanup', { method: 'POST' });
+    showToast(`Deleted ${result.files} file(s), freed ${formatBytes(result.bytes)}.`, 'success');
+    loadMedia();
+  } catch (e) { showToast(e.message, 'error'); }
+}
 
 async function loadMedia() {
   try {
