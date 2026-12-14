@@ -374,7 +374,7 @@
 <div class="wrap">
   <header class="top">
     <div style="display:flex;align-items:center;gap:12px;">
-      <div class="mark">PC</div>
+      <div class="mark" onclick="handleLogoTap()" style="cursor:default;user-select:none;-webkit-tap-highlight-color:transparent;">PC</div>
       <div>
         <h1 onclick="handleTitleTap()" style="cursor:default;user-select:none;">Post <span>Queue</span></h1>
         <div class="eyebrow">Facebook, YouTube and TikTok in one queue</div>
@@ -547,8 +547,9 @@ let posts = [];
 
 // Accounts kept out of sight (Tiny Tech Guy, WHAT IF PC RANTS?): they drop out
 // of the account list, the calendar and the Failed/Posted tabs. They still
-// post on schedule; the "Ipakita" button next to the tabs brings everything
-// back, and the choice is remembered on this device.
+// post on schedule. Tapping the "PC" logo 5 times in a row (within 2s of
+// each other) shows them; doing it again, or the "I-hide ulit" button that
+// appears next to the tabs, hides them again. Remembered on this device.
 const HIDDEN_ACCOUNT_IDS = [119, 113];
 const SHOW_HIDDEN_KEY = 'ps_show_hidden';
 let allAccounts = [];
@@ -561,16 +562,28 @@ function toggleShowHidden() {
   try { localStorage.setItem(SHOW_HIDDEN_KEY, showHidden ? '1' : '0'); } catch {}
   loadAccounts();
   applyHiddenPosts();
+  showToast(showHidden ? 'Lumabas na ang mga naka-hide.' : 'Naka-hide na ulit.', 'success');
+}
+
+const LOGO_TAP_TARGET = 5;
+let logoTapCount = 0;
+let logoTapResetTimer = null;
+
+function handleLogoTap() {
+  logoTapCount++;
+  clearTimeout(logoTapResetTimer);
+  logoTapResetTimer = setTimeout(() => { logoTapCount = 0; }, 2000);
+  if (logoTapCount >= LOGO_TAP_TARGET) {
+    logoTapCount = 0;
+    toggleShowHidden();
+  }
 }
 
 function applyHiddenPosts() {
   posts = allPosts.filter(p => !isHiddenAccount(p.account_id));
   const btn = document.getElementById('showHiddenBtn');
-  const hiddenCount = allPosts.filter(p => HIDDEN_ACCOUNT_IDS.includes(Number(p.account_id))).length;
-  btn.style.display = HIDDEN_ACCOUNT_IDS.length ? '' : 'none';
-  btn.classList.toggle('active', showHidden);
-  btn.textContent = showHidden ? 'I-hide ulit' : `Ipakita ang naka-hide (${hiddenCount})`;
-  btn.title = 'Tiny Tech Guy at WHAT IF PC RANTS?';
+  btn.style.display = showHidden ? '' : 'none';
+  btn.textContent = 'I-hide ulit';
   renderQueue();
 }
 let activeTab = 'queue';
