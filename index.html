@@ -327,6 +327,8 @@
     font-family: var(--font);
   }
   .clear-all-btn:hover { border-color: var(--negative); color: var(--negative); }
+  .clear-all-btn + .clear-all-btn { margin-left: 8px; }
+  #showHiddenBtn:hover, #showHiddenBtn.active { border-color: var(--accent); color: var(--text); }
 
   .media-row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -523,6 +525,7 @@
         <button class="tab-btn active" id="tab-queue" onclick="switchTab('queue')">Calendar<span class="count" id="count-queue"></span></button>
         <button class="tab-btn" id="tab-failed" onclick="switchTab('failed')">Failed<span class="count" id="count-failed"></span></button>
         <button class="tab-btn" id="tab-posted" onclick="switchTab('posted')">Posted<span class="count" id="count-posted"></span></button>
+        <button class="clear-all-btn" id="showHiddenBtn" onclick="toggleShowHidden()" style="display:none"></button>
         <button class="clear-all-btn" id="clearAllFailedBtn" onclick="clearAllFailed()" style="display:none">Clear all failed</button>
       </div>
       <div id="queueContainer"></div>
@@ -541,6 +544,35 @@
 <script>
 let accounts = [];
 let posts = [];
+
+// Accounts kept out of sight (Tiny Tech Guy, WHAT IF PC RANTS?): they drop out
+// of the account list, the calendar and the Failed/Posted tabs. They still
+// post on schedule; the "Ipakita" button next to the tabs brings everything
+// back, and the choice is remembered on this device.
+const HIDDEN_ACCOUNT_IDS = [119, 113];
+const SHOW_HIDDEN_KEY = 'ps_show_hidden';
+let allAccounts = [];
+let allPosts = [];
+let showHidden = (() => { try { return localStorage.getItem(SHOW_HIDDEN_KEY) === '1'; } catch { return false; } })();
+const isHiddenAccount = id => !showHidden && HIDDEN_ACCOUNT_IDS.includes(Number(id));
+
+function toggleShowHidden() {
+  showHidden = !showHidden;
+  try { localStorage.setItem(SHOW_HIDDEN_KEY, showHidden ? '1' : '0'); } catch {}
+  loadAccounts();
+  applyHiddenPosts();
+}
+
+function applyHiddenPosts() {
+  posts = allPosts.filter(p => !isHiddenAccount(p.account_id));
+  const btn = document.getElementById('showHiddenBtn');
+  const hiddenCount = allPosts.filter(p => HIDDEN_ACCOUNT_IDS.includes(Number(p.account_id))).length;
+  btn.style.display = HIDDEN_ACCOUNT_IDS.length ? '' : 'none';
+  btn.classList.toggle('active', showHidden);
+  btn.textContent = showHidden ? 'I-hide ulit' : `Ipakita ang naka-hide (${hiddenCount})`;
+  btn.title = 'Tiny Tech Guy at WHAT IF PC RANTS?';
+  renderQueue();
+}
 let activeTab = 'queue';
 let storageWarned = false;
 
@@ -962,8 +994,9 @@ function applyFavorites() {
 async function loadAccounts() {
   try {
     const data = await api('/accounts');
-    accounts = data.accounts || [];
-    const platformsConnected = new Set(accounts.map(a => a.platform));
+    allAccounts = data.accounts || [];
+    accounts = allAccounts.filter(a => !isHiddenAccount(a.id));
+    const platformsConnected = new Set(allAccounts.map(a => a.platform));
     ['facebook', 'youtube', 'tiktok'].forEach(p => {
       document.getElementById('dot-' + p).classList.toggle('live', platformsConnected.has(p));
     });
@@ -989,8 +1022,8 @@ async function loadAccounts() {
 async function loadPosts() {
   try {
     const data = await api('/posts');
-    posts = data.posts || [];
-    renderQueue();
+    allPosts = data.posts || [];
+    applyHiddenPosts();
   } catch (e) { /* ignore until configured */ }
 }
 
@@ -1551,8 +1584,19 @@ async function clearAllFailed() {
   if (!failedCount) return;
   if (!confirm(`Clear all ${failedCount} failed post(s)? This can't be undone.`)) return;
   try {
-    const result = await api('/posts?status=failed', { method: 'DELETE' });
-    showToast(`Cleared ${result.deleted} failed post(s).`, 'success');
+    // While some accounts are hidden, clear only the failed posts on screen
+    // so the hidden accounts' failures aren't wiped unseen.
+    const hiddenFailed = allPosts.some(p => p.status === 'failed' && isHiddenAccount(p.account_id));
+    let deleted = 0;
+    if (hiddenFailed) {
+      for (const p of posts.filter(x => x.status === 'failed')) {
+        await api(`/posts/${p.id}`, { method: 'DELETE' });
+        deleted++;
+      }
+    } else {
+      deleted = (await api('/posts?status=failed', { method: 'DELETE' })).deleted;
+    }
+    showToast(`Cleared ${deleted} failed post(s).`, 'success');
     loadPosts();
   } catch (e) { showToast(e.message, 'error'); }
 }
